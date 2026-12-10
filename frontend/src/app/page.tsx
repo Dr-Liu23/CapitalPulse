@@ -14,11 +14,14 @@ import type {
 import {
   ChevronLeft,
   ChevronRight,
+  Check,
   CircleAlert,
   Clock3,
+  Plus,
   Radio,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react'
 
 type Flow = {
@@ -105,6 +108,33 @@ const DEFAULT_STOCK: StockSearchResult = {
   pinyin: 'PAYH',
 }
 const STOCK_SELECTION_STORAGE_KEY = 'capitalpulse.stock-flow.selection'
+const STOCK_WATCHLIST_STORAGE_KEY = 'capitalpulse.stock-flow.watchlist'
+
+function readStockWatchlist(): StockSearchResult[] {
+  try {
+    const cached = window.localStorage.getItem(STOCK_WATCHLIST_STORAGE_KEY)
+    const parsed: unknown = cached ? JSON.parse(cached) : []
+    if (!Array.isArray(parsed)) return []
+
+    const stocks = new Map<string, StockSearchResult>()
+    for (const stock of parsed) {
+      if (
+        typeof stock?.quote_id === 'string'
+        && /^\d+\.\d{6}$/.test(stock.quote_id)
+        && typeof stock.code === 'string'
+        && typeof stock.name === 'string'
+        && stock.name.trim()
+        && typeof stock.market_name === 'string'
+        && typeof stock.pinyin === 'string'
+      ) {
+        stocks.set(stock.quote_id, stock as StockSearchResult)
+      }
+    }
+    return [...stocks.values()]
+  } catch {
+    return []
+  }
+}
 
 type StockFlowSession = {
   runtime_id: string
@@ -1005,6 +1035,7 @@ export default function SectorFlowPage() {
   const [stockSearching, setStockSearching] = useState(false)
   const [stockSearchError, setStockSearchError] = useState<string | null>(null)
   const [selectedStock, setSelectedStock] = useState<StockSearchResult | null>(null)
+  const [stockWatchlist, setStockWatchlist] = useState<StockSearchResult[] | null>(null)
   const [stockRuntimeId, setStockRuntimeId] = useState<string | null>(null)
   const [stockSelectionReady, setStockSelectionReady] = useState(false)
   const [stockHistory, setStockHistory] = useState<StockFlowHistory | null>(null)
@@ -1047,12 +1078,17 @@ export default function SectorFlowPage() {
         }
         if (!controller.signal.aborted) {
           setStockRuntimeId(session.runtime_id)
-          setSelectedStock(restoredStock)
+          setSelectedStock((current) => current ?? restoredStock)
         }
       } catch {
-        if (!controller.signal.aborted) setSelectedStock(DEFAULT_STOCK)
+        if (!controller.signal.aborted) {
+          setSelectedStock((current) => current ?? DEFAULT_STOCK)
+        }
       } finally {
-        if (!controller.signal.aborted) setStockSelectionReady(true)
+        if (!controller.signal.aborted) {
+          setStockWatchlist(readStockWatchlist())
+          setStockSelectionReady(true)
+        }
       }
     }
 
@@ -1071,6 +1107,39 @@ export default function SectorFlowPage() {
       // Browsers with disabled storage still keep the in-memory selection.
     }
   }, [selectedStock, stockRuntimeId, stockSelectionReady])
+
+  useEffect(() => {
+    if (stockWatchlist === null) return
+    try {
+      window.localStorage.setItem(STOCK_WATCHLIST_STORAGE_KEY, JSON.stringify(stockWatchlist))
+    } catch {
+      // Browsers with disabled storage still keep the in-memory watchlist.
+    }
+  }, [stockWatchlist])
+
+  const selectedStockIsSaved = stockWatchlist?.some((stock) => stock.quote_id === selectedStock?.quote_id)
+
+  function selectStock(stock: StockSearchResult) {
+    setStockQuery('')
+    setStockSearchResults([])
+    if (selectedStock?.quote_id === stock.quote_id) return
+
+    setSelectedStock(stock)
+    setStockHistory(null)
+    setStockError(null)
+    setStockMarketStatus(history.status.market_status)
+  }
+
+  function addStockToWatchlist(stock: StockSearchResult) {
+    setStockWatchlist((current) => {
+      if (!current || current.some((item) => item.quote_id === stock.quote_id)) return current
+      return [...current, stock]
+    })
+  }
+
+  function removeStockFromWatchlist(quoteId: string) {
+    setStockWatchlist((current) => current?.filter((stock) => stock.quote_id !== quoteId) ?? null)
+  }
 
   const fetchHistory = useCallback(async () => {
     try {
@@ -1309,6 +1378,7 @@ export default function SectorFlowPage() {
         setStockError(null)
       }
       socket.onmessage = (event) => {
+        if (disposed) return
         try {
           const message = JSON.parse(event.data) as StockSocketMessage
           if (message.type === 'snapshot') {
@@ -1969,8 +2039,8 @@ export default function SectorFlowPage() {
 
             {chartMode === 'stock' && (
               <div className="flex h-[480px] min-h-[420px] flex-col bg-slate-50 sm:h-[560px] lg:h-[640px] dark:bg-slate-950/40">
-                <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-                  <div className="relative min-w-[240px] flex-1 sm:max-w-md">
+                <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 lg:flex-row lg:items-start dark:border-slate-800">
+                  <div className="relative min-w-0 lg:w-[30%] lg:max-w-md lg:shrink-0">
                     <input
                       type="search"
                       value={stockQuery}
@@ -1996,14 +2066,8 @@ export default function SectorFlowPage() {
                           <button
                             key={stock.quote_id}
                             type="button"
-                            onClick={() => {
-                              setSelectedStock(stock)
-                              setStockHistory(null)
-                              setStockQuery('')
-                              setStockSearchResults([])
-                              setStockError(null)
-                            }}
-                            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+                            onClick={() => selectStock(stock)}
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600 dark:hover:bg-slate-800"
                           >
                             <span className="font-medium">{stock.name}</span>
                             <span className="font-mono text-xs text-slate-500">{stock.code} · {stock.market_name}</span>
@@ -2012,14 +2076,61 @@ export default function SectorFlowPage() {
                       </div>
                     )}
                   </div>
-                  {selectedStock ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+                  {selectedStock && (
+                    <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                       <span className="font-medium">{selectedStock.name}</span>
-                      <span className="font-mono text-xs text-slate-500">{selectedStock.code}</span>
+                      <span className="font-mono text-xs text-slate-600 dark:text-slate-400">{selectedStock.code}</span>
+                      <button
+                        type="button"
+                        onClick={() => addStockToWatchlist(selectedStock)}
+                        disabled={stockWatchlist === null || selectedStockIsSaved}
+                        className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-default disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:disabled:text-slate-400"
+                      >
+                        {selectedStockIsSaved ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+                        {selectedStockIsSaved ? '已自选' : '加自选'}
+                      </button>
                     </div>
-                  ) : (
-                    <span className="text-xs text-slate-500">选择股票后开始秒级采集</span>
                   )}
+                  <div className="flex min-w-0 flex-1 items-start gap-2" role="group" aria-label="自选股">
+                    <span className="shrink-0 py-2 text-xs font-medium text-slate-600 dark:text-slate-300">自选股</span>
+                    {stockWatchlist?.length ? (
+                      <ul className="m-0 flex max-h-24 min-w-0 flex-wrap items-start gap-2 overflow-y-auto p-0.5">
+                        {stockWatchlist.map((stock) => {
+                          const active = stock.quote_id === selectedStock?.quote_id
+                          const itemColors = active
+                            ? 'border-sky-400 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950 dark:text-sky-100'
+                            : 'border-slate-300 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'
+                          return (
+                            <li
+                              key={stock.quote_id}
+                              className={'flex max-w-full items-stretch rounded-lg border ' + itemColors}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => selectStock(stock)}
+                                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-1.5 rounded-l-lg px-2 text-xs hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
+                              >
+                                {active && <Check size={13} className="shrink-0" aria-hidden="true" />}
+                                <span className="truncate font-medium">{stock.name}</span>
+                                <span className="shrink-0 font-mono">{stock.code}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeStockFromWatchlist(stock.quote_id)}
+                                aria-label={'移除自选股 ' + stock.name + ' ' + stock.code}
+                                className="grid w-8 shrink-0 cursor-pointer place-items-center rounded-r-lg border-l border-current/15 hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
+                              >
+                                <X size={14} aria-hidden="true" />
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : (
+                      <span className="py-2 text-xs text-slate-600 dark:text-slate-400">查到股票后，点「加自选」</span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="relative min-h-0 flex-1">
